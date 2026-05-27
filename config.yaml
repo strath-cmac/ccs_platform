@@ -1,0 +1,75 @@
+# Crystallisation screening platform - sample configuration.
+# Copy and edit to suit your rig. All paths are Linux/Jetson style.
+
+run:
+  run_name: "lab_run_001"
+  n_experiments: 20
+  dry_run: false
+  warm_start_csv: null         # e.g. "/home/jetson/ccsp_data/historical.csv"
+  solution_pump_number: 1
+  antisolvent_pump_number: 3
+
+pump_api:
+  base_url: "http://130.159.31.108:8000"
+  token_env_var: "CCSP_PUMP_API_TOKEN"   # export this before running
+  request_timeout_s: 10.0
+  max_retries: 5
+  backoff_initial_s: 1.0
+  backoff_max_s: 30.0
+
+camera:
+  exposure_us: 1200
+  pixel_format: "Mono8"
+  frame_rate_hz: 1.0
+  capture_duration_s: 100
+  use_max_gain: true
+  warmup_frames: 2
+
+inference:
+  # If colocated on the same Jetson, use localhost.
+  base_url: "http://127.0.0.1:8001"
+  request_timeout_s: 60.0
+  max_retries: 3
+  backoff_initial_s: 2.0
+
+timing:
+  fill_and_steady_state_s: 240   # was 4*60 in your original scripts
+  flush_high_rpm_duration_s: 30
+  imaging_flow_settle_s: 20
+  cleaning_duration_s: 300
+
+pump4:
+  channel: 3
+  flush_rpm: 60.0
+  imaging_rpm: 5.0
+
+safety:
+  antisolvent_flowrate_min: 1.0
+  antisolvent_flowrate_max: 10.0
+  as_ratio_min: 1.0
+  as_ratio_max: 10.0
+  solution_flowrate_min: 0.2
+  solution_flowrate_max: 10.0
+
+optimizer:
+  n_initial_sobol: 5
+  min_points_for_gp: 4
+  acquisition: "logei"           # "logei" | "ucb" | "pi"
+  ucb_beta: 2.0
+  num_restarts: 20
+  raw_samples: 256
+  objective_name: "narrow_psd_low_aspect"
+  seed: 42
+
+storage:
+  root_dir: "/home/jetson/ccsp_data"
+  sqlite_filename: "experiments.sqlite"
+  experiments_csv: "experiments_summary.csv"
+  images_subdir: "images"
+  per_image_csv_subdir: "image_analysis"
+
+logging:
+  level: "INFO"
+  log_dir: "/home/jetson/ccsp_data/logs"
+  file_max_bytes: 5000000
+  backup_count: 5

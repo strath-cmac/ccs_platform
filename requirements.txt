@@ -1,0 +1,13 @@
+# Python deps for the orchestrator.
+# pypylon is required only on the machine running the camera.
+# botorch + torch should already be installable on JetPack with the
+# NVIDIA-provided torch wheel; pin versions to whatever's tested on your image.
+pydantic>=2.5
+PyYAML>=6.0
+requests>=2.31
+pandas>=2.0
+numpy>=1.24
+torch>=2.0
+botorch>=0.10
+gpytorch>=1.11
+pypylon>=3.0   # camera-side only
