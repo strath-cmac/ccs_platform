@@ -1,13 +1,11 @@
-"""Bayesian optimization over (antisolvent_flowrate, AS_ratio).
+"""Bayesian optimization over AS_ratio only.
 
-Design choices (see top-level architecture notes):
-  * Decision variables: antisolvent flow rate Q_as (mL/min) and AS_ratio.
-    The solution flow rate is derived as Q_sol = Q_as / AS_ratio.
-  * Internally inputs are normalized to [0, 1]; outputs are standardized.
-  * For the first ``n_initial_sobol`` experiments we use a Sobol seed design.
-  * Once we have at least ``min_points_for_gp`` finite observations, we fit
-    a SingleTaskGP and use the configured acquisition function.
-  * Warm-starting from a historical CSV is supported.
+Q_as (antisolvent flow rate) is held fixed by the experimenter; the only
+free variable is AS_ratio, from which Q_sol is derived as Q_sol = Q_as / AS_ratio.
+
+This single-variable formulation avoids the NaN normalization bug that occurred
+when antisolvent_flowrate_min == antisolvent_flowrate_max, and is the correct
+model for this experimental setup.
 """
 from __future__ import annotations
 
@@ -34,9 +32,8 @@ from ..config import OptimizerConfig, SafetyBoundsConfig
 
 logger = logging.getLogger(__name__)
 
-
-# Column names used in BO history (matches what we persist to disk).
-INPUT_COLUMNS = ["antisolvent_flowrate", "as_ratio"]
+# Column names used in BO history and warm-start CSVs.
+INPUT_COLUMNS = ["as_ratio"]
 OUTPUT_COLUMN = "objective"
 
 
@@ -44,40 +41,36 @@ OUTPUT_COLUMN = "objective"
 class Suggestion:
     """A single proposed experiment condition."""
 
-    antisolvent_flowrate: float
-    as_ratio: float
-    # Derived: solution flow rate (mL/min)
-    solution_flowrate: float
-    source: str  # "sobol" | "bo" | "warm_start"
+    antisolvent_flowrate: float   # fixed value, passed through for logging
+    as_ratio: float               # the optimized variable
+    solution_flowrate: float      # derived: Q_as / AS_ratio
+    source: str                   # "sobol" | "bo"
 
 
 class BayesOptimizer:
-    """BoTorch-backed optimizer over (Q_as, AS_ratio)."""
+    """Single-variable BoTorch optimizer over AS_ratio."""
 
     def __init__(
         self,
         cfg: OptimizerConfig,
         bounds: SafetyBoundsConfig,
+        fixed_q_as: float,
         device: str = "cpu",
     ):
         self._cfg = cfg
         self._bounds = bounds
+        self._fixed_q_as = fixed_q_as
         self._device = torch.device(device)
         self._dtype = torch.double
 
-        # Physical bounds (mL/min, dimensionless)
-        self._lb = np.array(
-            [bounds.antisolvent_flowrate_min, bounds.as_ratio_min], dtype=float
-        )
-        self._ub = np.array(
-            [bounds.antisolvent_flowrate_max, bounds.as_ratio_max], dtype=float
-        )
+        # 1-D bounds over AS_ratio
+        self._lb = np.array([bounds.as_ratio_min], dtype=float)
+        self._ub = np.array([bounds.as_ratio_max], dtype=float)
 
-        # History stored in physical units; we normalize on the fly for the GP.
-        self._X: list[np.ndarray] = []
+        # History in physical units
+        self._X: list[np.ndarray] = []   # shape (n, 1) — just as_ratio
         self._y: list[float] = []
 
-        # Pre-compute Sobol seed in physical units (reproducible).
         self._sobol_queue = self._make_sobol_queue(cfg.n_initial_sobol, cfg.seed)
 
     # -- normalization -------------------------------------------------------
@@ -91,44 +84,35 @@ class BayesOptimizer:
     def _make_sobol_queue(self, n: int, seed: int) -> list[np.ndarray]:
         if n <= 0:
             return []
+        # 1-D Sobol over [0, 1]
         bounds_t = torch.stack(
-            [torch.zeros(2, dtype=self._dtype), torch.ones(2, dtype=self._dtype)]
+            [torch.zeros(1, dtype=self._dtype), torch.ones(1, dtype=self._dtype)]
         )
         samples = draw_sobol_samples(bounds=bounds_t, n=n, q=1, seed=seed)
-        samples = samples.squeeze(1).cpu().numpy()
+        samples = samples.squeeze(1).cpu().numpy()   # (n, 1)
         return [self._denormalize(s) for s in samples]
 
     # -- history ingestion ---------------------------------------------------
-    def add_observation(
-        self,
-        antisolvent_flowrate: float,
-        as_ratio: float,
-        objective_value: float,
-    ) -> None:
+    def add_observation(self, as_ratio: float, objective_value: float) -> None:
+        if not np.isfinite(as_ratio):
+            logger.warning("Skipping observation with non-finite as_ratio=%s", as_ratio)
+            return
         if not np.isfinite(objective_value):
             logger.warning(
-                "Skipping non-finite observation (Q_as=%.3f, AS=%.3f, obj=%s)",
-                antisolvent_flowrate,
-                as_ratio,
-                objective_value,
+                "Skipping non-finite objective (as_ratio=%.3f, obj=%s)",
+                as_ratio, objective_value,
             )
             return
-        if not (np.isfinite(antisolvent_flowrate) and np.isfinite(as_ratio)):
-            logger.warning(
-                "Skipping observation with non-finite inputs "
-                "(Q_as=%s, AS=%s)", antisolvent_flowrate, as_ratio,
-            )
-            return
-        self._X.append(np.array([antisolvent_flowrate, as_ratio], dtype=float))
+        self._X.append(np.array([as_ratio], dtype=float))
         self._y.append(float(objective_value))
 
     def warm_start_from_csv(self, csv_path: Path) -> int:
-        """Load historical (Q_as, AS_ratio, objective) rows. Returns count."""
+        """Load historical (as_ratio, objective) rows. Returns count added."""
         if not csv_path.exists():
             logger.warning("Warm-start CSV %s does not exist; skipping", csv_path)
             return 0
         df = pd.read_csv(csv_path)
-        required = set(INPUT_COLUMNS + [OUTPUT_COLUMN])
+        required = {INPUT_COLUMNS[0], OUTPUT_COLUMN}
         missing = required - set(df.columns)
         if missing:
             raise ValueError(
@@ -136,35 +120,21 @@ class BayesOptimizer:
             )
         n_added = 0
         for _, row in df.iterrows():
-            q_as = float(row["antisolvent_flowrate"])
             as_r = float(row["as_ratio"])
             obj = float(row["objective"])
-            if not (
-                self._bounds.antisolvent_flowrate_min
-                <= q_as
-                <= self._bounds.antisolvent_flowrate_max
-                and self._bounds.as_ratio_min <= as_r <= self._bounds.as_ratio_max
-            ):
+            if not (self._bounds.as_ratio_min <= as_r <= self._bounds.as_ratio_max):
                 logger.warning(
-                    "Warm-start row out of bounds (Q_as=%.3f, AS=%.3f); skipping",
-                    q_as,
-                    as_r,
+                    "Warm-start row out of bounds (AS_ratio=%.3f); skipping", as_r
                 )
                 continue
-            self.add_observation(q_as, as_r, obj)
+            self.add_observation(as_r, obj)
             n_added += 1
-
         self.maybe_skip_sobol()
         logger.info("Warm-start: added %d observations from %s", n_added, csv_path)
         return n_added
 
     def maybe_skip_sobol(self) -> None:
-        """Drain the Sobol seed queue if we already have enough observations.
-
-        Call this after bulk-loading historical observations (resume or warm
-        start). Without it, resume would re-propose the same Sobol points the
-        original run already executed.
-        """
+        """Drain Sobol queue if we already have enough observations."""
         if self.n_observations() >= self._cfg.n_initial_sobol:
             if self._sobol_queue:
                 logger.info(
@@ -185,10 +155,10 @@ class BayesOptimizer:
             x_phys = self._sobol_queue.pop(0)
             return self._build_suggestion(x_phys, source="sobol")
 
-        # 2) If not enough data for GP yet, fall back to random uniform
+        # 2) Not enough data yet — random fallback
         if self.n_observations() < self._cfg.min_points_for_gp:
             rng = np.random.default_rng(self._cfg.seed + self.n_observations())
-            x_unit = rng.random(2)
+            x_unit = rng.random(1)
             x_phys = self._denormalize(x_unit)
             return self._build_suggestion(x_phys, source="sobol")
 
@@ -199,31 +169,25 @@ class BayesOptimizer:
         except Exception:
             logger.exception("BO step failed; falling back to random suggestion")
             rng = np.random.default_rng(self._cfg.seed + self.n_observations() + 1)
-            x_unit = rng.random(2)
+            x_unit = rng.random(1)
             x_phys = self._denormalize(x_unit)
             return self._build_suggestion(x_phys, source="sobol")
 
     def _build_suggestion(self, x_phys: np.ndarray, source: str) -> Suggestion:
-        q_as = float(np.clip(x_phys[0], self._lb[0], self._ub[0]))
-        as_r = float(np.clip(x_phys[1], self._lb[1], self._ub[1]))
+        as_r = float(np.clip(x_phys[0], self._lb[0], self._ub[0]))
+        q_as = self._fixed_q_as
         q_sol = q_as / as_r
-        # Apply solution-flow safety bounds. If violated, nudge AS_ratio.
+
+        # Nudge AS_ratio if derived Q_sol violates bounds
         if q_sol < self._bounds.solution_flowrate_min:
-            as_r = q_as / self._bounds.solution_flowrate_min
-            as_r = float(np.clip(as_r, self._bounds.as_ratio_min, self._bounds.as_ratio_max))
+            as_r = min(q_as / self._bounds.solution_flowrate_min, self._bounds.as_ratio_max)
             q_sol = q_as / as_r
-            logger.warning(
-                "Suggestion violated min solution flow rate; nudged AS_ratio to %.3f",
-                as_r,
-            )
+            logger.warning("Nudged AS_ratio to %.3f (Q_sol floor)", as_r)
         if q_sol > self._bounds.solution_flowrate_max:
-            as_r = q_as / self._bounds.solution_flowrate_max
-            as_r = float(np.clip(as_r, self._bounds.as_ratio_min, self._bounds.as_ratio_max))
+            as_r = max(q_as / self._bounds.solution_flowrate_max, self._bounds.as_ratio_min)
             q_sol = q_as / as_r
-            logger.warning(
-                "Suggestion violated max solution flow rate; nudged AS_ratio to %.3f",
-                as_r,
-            )
+            logger.warning("Nudged AS_ratio to %.3f (Q_sol ceiling)", as_r)
+
         return Suggestion(
             antisolvent_flowrate=q_as,
             as_ratio=as_r,
@@ -233,11 +197,11 @@ class BayesOptimizer:
 
     # -- GP fit + acquisition ------------------------------------------------
     def _bo_step(self) -> np.ndarray:
-        X = np.vstack(self._X)
+        X = np.vstack(self._X)           # (n, 1)
         y = np.asarray(self._y, dtype=float)
-        X_unit = self._normalize(X)
+        X_unit = self._normalize(X)      # (n, 1) in [0, 1]
 
-        # Standardize outputs for numerical stability
+        # Standardize outputs
         y_mean = float(np.mean(y))
         y_std = float(np.std(y)) or 1.0
         y_std_arr = (y - y_mean) / y_std
@@ -261,12 +225,10 @@ class BayesOptimizer:
         else:
             raise ValueError(f"Unknown acquisition: {self._cfg.acquisition}")
 
-        unit_bounds = torch.stack(
-            [
-                torch.zeros(2, dtype=self._dtype, device=self._device),
-                torch.ones(2, dtype=self._dtype, device=self._device),
-            ]
-        )
+        unit_bounds = torch.stack([
+            torch.zeros(1, dtype=self._dtype, device=self._device),
+            torch.ones(1, dtype=self._dtype, device=self._device),
+        ])
         candidate, _ = optimize_acqf(
             acq_function=acq,
             bounds=unit_bounds,
@@ -274,18 +236,16 @@ class BayesOptimizer:
             num_restarts=self._cfg.num_restarts,
             raw_samples=self._cfg.raw_samples,
         )
-        x_unit = candidate.detach().cpu().numpy().reshape(-1)
+        x_unit = candidate.detach().cpu().numpy().reshape(-1)   # (1,)
         return self._denormalize(x_unit)
 
     # -- introspection -------------------------------------------------------
     def history_dataframe(self) -> pd.DataFrame:
         if not self._X:
-            return pd.DataFrame(columns=INPUT_COLUMNS + [OUTPUT_COLUMN])
+            return pd.DataFrame(columns=["antisolvent_flowrate"] + INPUT_COLUMNS + [OUTPUT_COLUMN])
         X = np.vstack(self._X)
-        return pd.DataFrame(
-            {
-                "antisolvent_flowrate": X[:, 0],
-                "as_ratio": X[:, 1],
-                "objective": self._y,
-            }
-        )
+        return pd.DataFrame({
+            "antisolvent_flowrate": self._fixed_q_as,
+            "as_ratio": X[:, 0],
+            "objective": self._y,
+        })
