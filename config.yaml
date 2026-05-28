@@ -5,11 +5,12 @@ run:
   run_name: "lab_run_001"
   n_experiments: 20
   dry_run: false
-  warm_start_csv: null
+  warm_start_csv: null         # e.g. "/home/jetson/ccsp_data/historical.csv"
   solution_pump_number: 1
   antisolvent_pump_number: 3
-  active_pumps: [1, 3]          
-  active_pump4_channels: [3]   
+  fixed_antisolvent_flowrate: 4.0   # mL/min — held constant, only AS_ratio is optimized
+  active_pumps: [1, 3]              # pumps included in stop_all
+  active_pump4_channels: [3]        # pump4 channels included in stop_all
 
 pump_api:
   base_url: "http://130.159.31.108:8000"
