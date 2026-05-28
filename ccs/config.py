@@ -116,7 +116,6 @@ class LoggingConfig(BaseModel):
 
 class RunConfig(BaseModel):
     """Top-level run config."""
-
     run_name: str = "default_run"
     n_experiments: int = 20
     dry_run: bool = False
@@ -125,6 +124,8 @@ class RunConfig(BaseModel):
     # Pump numbering: which pump is solution vs antisolvent (matches original).
     solution_pump_number: int = 1
     antisolvent_pump_number: int = 3
+    active_pumps: list[int] = [1, 3]        # only these get stopped in stop_all
+    active_pump4_channels: list[int] = [3]
 
     @field_validator("warm_start_csv", mode="before")
     @classmethod
