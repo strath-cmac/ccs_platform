@@ -58,7 +58,7 @@ def _build_runner(cfg: AppConfig):
         summary_csv=cfg.storage.experiments_csv,
     )
 
-    optimizer = BayesOptimizer(cfg.optimizer, cfg.safety)
+    optimizer = BayesOptimizer(cfg.optimizer, cfg.safety, fixed_q_as=cfg.run.fixed_antisolvent_flowrate)
 
     # Warm-start from external CSV first (if provided), then from this run's
     # own SQLite history (so resume picks up where it left off).
@@ -67,7 +67,6 @@ def _build_runner(cfg: AppConfig):
     hist = store.load_history_for_bo(cfg.run.run_name)
     for _, row in hist.iterrows():
         optimizer.add_observation(
-            float(row["antisolvent_flowrate"]),
             float(row["as_ratio"]),
             float(row["objective"]),
         )
