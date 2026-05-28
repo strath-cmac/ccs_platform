@@ -70,10 +70,7 @@ class ExperimentRunner:
             return
         logger.info("Shutdown: stopping all pumps")
         try:
-            self._pump.stop_all(
-                pumps=self._cfg.run.active_pumps,
-                pump4_channels=self._cfg.run.active_pump4_channels,
-            )
+            self._pump.stop_all()
         except Exception:
             logger.exception("Shutdown: stop_all failed")
         for closeable in (self._camera, self._inference, self._pump):
@@ -213,7 +210,6 @@ class ExperimentRunner:
 
             # Feed the result back into BO
             self._optimizer.add_observation(
-                suggestion.antisolvent_flowrate,
                 suggestion.as_ratio,
                 objective_value,
             )
@@ -241,10 +237,7 @@ class ExperimentRunner:
             rec.finished_at = _now_iso()
             self._store.update(rec)
             # Stop everything we may have started; safe to call repeatedly.
-            self._pump.stop_all(
-                pumps=self._cfg.run.active_pumps,
-                pump4_channels=self._cfg.run.active_pump4_channels,
-            )
+            self._pump.stop_all()
             raise
 
     # -- helpers -------------------------------------------------------------
