@@ -72,6 +72,9 @@ class InferenceClient:
                     timeout=self._cfg.request_timeout_s,
                 )
             resp.raise_for_status()
+            if not resp.text.strip():
+                logger.debug("%s: server returned empty response (no particles)", image_path.name)
+                return pd.DataFrame()
             df = pd.read_csv(StringIO(resp.text))
             return df
 
