@@ -48,7 +48,7 @@ class InferenceConfig(BaseModel):
 class WorkflowTimingConfig(BaseModel):
     """Named durations replace the ad-hoc time.sleep() calls in the old code."""
 
-    fill_and_steady_state_s: int = 240  # was 4*60
+    fill_and_steady_state_s: int = 240
     flush_high_rpm_duration_s: int = 30
     imaging_flow_settle_s: int = 20
     cleaning_duration_s: int = 300
@@ -63,13 +63,16 @@ class Pump4SequenceConfig(BaseModel):
 
 
 class SafetyBoundsConfig(BaseModel):
-    """Hard physical limits the optimizer must not exceed."""
+    """Hard physical limits the optimizer must not exceed.
+
+    antisolvent_flowrate is held fixed; only as_ratio is optimized.
+    The bounds here still validate the fixed value and derived Q_sol.
+    """
 
     antisolvent_flowrate_min: float = 1.0
     antisolvent_flowrate_max: float = 10.0
     as_ratio_min: float = 1.0
     as_ratio_max: float = 10.0
-    # Derived constraint: solution flow rate floor (pump can't go below this)
     solution_flowrate_min: float = 0.2
     solution_flowrate_max: float = 10.0
 
@@ -84,8 +87,6 @@ class OptimizerConfig(BaseModel):
     num_restarts: int = 20
     raw_samples: int = 256
     objective_name: str = "narrow_psd_low_aspect"
-    # Treat objective as something to maximize internally; objective module
-    # is responsible for sign conventions.
     seed: int = 42
 
 
@@ -116,15 +117,17 @@ class LoggingConfig(BaseModel):
 
 class RunConfig(BaseModel):
     """Top-level run config."""
+
     run_name: str = "default_run"
     n_experiments: int = 20
     dry_run: bool = False
-    # Path to a CSV of historical results to warm-start BO from.
     warm_start_csv: Optional[Path] = None
-    # Pump numbering: which pump is solution vs antisolvent (matches original).
     solution_pump_number: int = 1
     antisolvent_pump_number: int = 3
-    active_pumps: list[int] = [1, 3]        # only these get stopped in stop_all
+    # Q_as is held fixed throughout the run; only AS_ratio is optimized by BO.
+    fixed_antisolvent_flowrate: float = 4.0
+    # Only these pumps are included in stop_all (excludes unused pumps).
+    active_pumps: list[int] = [1, 3]
     active_pump4_channels: list[int] = [3]
 
     @field_validator("warm_start_csv", mode="before")
