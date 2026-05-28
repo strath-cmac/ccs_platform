@@ -113,6 +113,12 @@ class BayesOptimizer:
                 objective_value,
             )
             return
+        if not (np.isfinite(antisolvent_flowrate) and np.isfinite(as_ratio)):
+            logger.warning(
+                "Skipping observation with non-finite inputs "
+                "(Q_as=%s, AS=%s)", antisolvent_flowrate, as_ratio,
+            )
+            return
         self._X.append(np.array([antisolvent_flowrate, as_ratio], dtype=float))
         self._y.append(float(objective_value))
 
