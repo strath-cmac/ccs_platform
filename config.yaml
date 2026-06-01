@@ -2,8 +2,8 @@
 # Copy and edit to suit your rig. All paths are Linux/Jetson style.
 
 run:
-  run_name: "lab_run_001"
-  n_experiments: 20
+  run_name: "lab_run_004"
+  n_experiments: 15
   dry_run: false
   warm_start_csv: null         # e.g. "/home/jetson/ccsp_data/historical.csv"
   solution_pump_number: 1
@@ -24,7 +24,7 @@ camera:
   exposure_us: 1200
   pixel_format: "Mono8"
   frame_rate_hz: 1.0
-  capture_duration_s: 100
+  capture_duration_s: 60
   use_max_gain: true
   warmup_frames: 2
 
@@ -36,10 +36,10 @@ inference:
   backoff_initial_s: 2.0
 
 timing:
-  fill_and_steady_state_s: 240   # was 4*60 in your original scripts
-  flush_high_rpm_duration_s: 30
-  imaging_flow_settle_s: 20
-  cleaning_duration_s: 300
+  fill_and_steady_state_s: 100   # was 4*60 in your original scripts
+  flush_high_rpm_duration_s: 10
+  imaging_flow_settle_s: 10
+  cleaning_duration_s: 10
 
 pump4:
   channel: 3
@@ -47,16 +47,16 @@ pump4:
   imaging_rpm: 5.0
 
 safety:
-  antisolvent_flowrate_min: 1.0
-  antisolvent_flowrate_max: 10.0
-  as_ratio_min: 1.0
+  antisolvent_flowrate_min: 4.0
+  antisolvent_flowrate_max: 4.0
+  as_ratio_min: 2.0
   as_ratio_max: 10.0
-  solution_flowrate_min: 0.2
-  solution_flowrate_max: 10.0
+  solution_flowrate_min: 0.333
+  solution_flowrate_max: 12.0
 
 optimizer:
-  n_initial_sobol: 5
-  min_points_for_gp: 4
+  n_initial_sobol: 2
+  min_points_for_gp: 2
   acquisition: "logei"           # "logei" | "ucb" | "pi"
   ucb_beta: 2.0
   num_restarts: 20
@@ -65,7 +65,7 @@ optimizer:
   seed: 42
 
 storage:
-  root_dir: "/home/jetson/ccsp_data"
+  root_dir: "/media/ccs/VERBATIM HD/CDT_2026/ccs_data_run4"
   sqlite_filename: "experiments.sqlite"
   experiments_csv: "experiments_summary.csv"
   images_subdir: "images"
@@ -73,6 +73,6 @@ storage:
 
 logging:
   level: "INFO"
-  log_dir: "/home/jetson/ccsp_data/logs"
+  log_dir: "/media/ccs/VERBATIM HD/CDT/ccs_data_run4/logs"
   file_max_bytes: 5000000
   backup_count: 5

@@ -174,6 +174,7 @@ class ExperimentRunner:
                 self._cfg.pump4.channel,
                 self._cfg.pump4.imaging_rpm,
             )
+            self._pump.start_pump4(self._cfg.pump4.channel)
             self._sleep_with_log(
                 self._cfg.timing.imaging_flow_settle_s, "imaging-flow settle"
             )
